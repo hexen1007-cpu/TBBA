@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>China Chemical Price Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f5f7fa;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+        }
+
+        .last-updated {
+            color: #7f8c8d;
+            font-size: 0.9em;
+        }
+
+        .cards {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 40px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            width: 300px;
+            text-align: center;
+        }
+
+        .card h2 {
+            margin: 0 0 10px 0;
+            color: #34495e;
+            font-size: 1.2em;
+        }
+
+        .price {
+            font-size: 2em;
+            font-weight: bold;
+            color: #27ae60;
+            margin: 10px 0;
+        }
+
+        .unit {
+            font-size: 0.8em;
+            color: #95a5a6;
+        }
+
+        .date {
+            font-size: 0.9em;
+            color: #7f8c8d;
+            margin-top: 10px;
+        }
+
+        .chart-container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-bottom: 40px;
+        }
+
+        .actions {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1em;
+            transition: background-color 0.3s;
+        }
+
+        button:hover {
+            background-color: #2980b9;
+        }
+
+        button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        #status-msg {
+            margin-top: 10px;
+            height: 20px;
+            color: #e67e22;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>TBBA & Bromine Price Tracker</h1>
+            <div class="last-updated" id="last-updated">Loading...</div>
+            <div class="data-source" style="color: #7f8c8d; font-size: 0.9em; margin-top: 5px;">
+                Data Sources:
+                <a href="https://www.100ppi.com" target="_blank"
+                    style="color: #3498db; text-decoration: none;">100ppi.com</a> |
+                <a href="https://www.sunsirs.com" target="_blank"
+                    style="color: #3498db; text-decoration: none;">SunSirs.com</a>
+            </div>
+        </header>
+
+        <div class="actions">
+            <button id="refresh-btn" onclick="triggerScrape()">Refresh Data Now</button>
+            <div id="status-msg"></div>
+        </div>
+
+        <div class="cards" id="price-cards">
+            <!-- Cards will be injected here -->
+        </div>
+
+        <div class="chart-container">
+            <canvas id="priceChart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        let priceChart = null;
+
+        async function fetchData() {
+            try {
+                const response = await fetch('/api/prices');
+                const data = await response.json();
+                updateDashboard(data);
+            } catch (error) {
+                console.error('Error fetching data:', error);
+                document.getElementById('status-msg').textContent = 'Failed to load data.';
+            }
+        }
+
+        function updateDashboard(data) {
+            const cardsContainer = document.getElementById('price-cards');
+            cardsContainer.innerHTML = '';
+
+            data.latest.sort((a, b) => a.commodity.localeCompare(b.commodity));
+
+            data.latest.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'card';
+                card.innerHTML = `
+                    <h2>${item.commodity === 'Bromine' ? 'Bromine (Flame Retardant Grade)' : item.commodity}</h2>
+                    <div class="price">¥${item.price.toLocaleString()}</div>
+                    <div class="unit">RMB / Ton</div>
+                    <div class="date">${item.date}</div>
+                    <div class="source" style="font-size: 0.8em; color: #95a5a6; margin-top: 5px;">來源: ${item.source || '100ppi.com'}</div>
+                `;
+                cardsContainer.appendChild(card);
+            });
+
+            if (data.latest.length > 0) {
+                document.getElementById('last-updated').textContent = `Last updated from DB: ${new Date().toLocaleString()}`;
+            } else {
+                document.getElementById('last-updated').textContent = 'No data available.';
+            }
+
+            updateChart(data.history);
+        }
+
+        function updateChart(history) {
+            const ctx = document.getElementById('priceChart').getContext('2d');
+
+            const datasets = [];
+            const colors = {
+                'TBBA': '#e74c3c',
+                'Bromine': '#3498db'
+            };
+
+            let allDates = new Set();
+            for (const commodity in history) {
+                history[commodity].forEach(record => allDates.add(record.date));
+            }
+            const labels = Array.from(allDates).sort();
+
+            for (const commodity in history) {
+                const dataPoints = labels.map(date => {
+                    const record = history[commodity].find(r => r.date === date);
+                    return record ? record.price : null;
+                });
+
+                datasets.push({
+                    label: commodity === 'Bromine' ? 'Bromine (Flame Retardant Grade)' : commodity,
+                    data: dataPoints,
+                    borderColor: colors[commodity] || '#95a5a6',
+                    backgroundColor: 'transparent',
+                    tension: 0.1,
+                    spanGaps: true
+                });
+            }
+
+            if (priceChart) {
+                priceChart.destroy();
+            }
+
+            priceChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: datasets
+                },
+                options: {
+                    responsive: true,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false,
+                    },
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: 'Price History (Since October 1st, 2025)'
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: false,
+                            title: {
+                                display: true,
+                                text: 'Price (RMB/Ton)'
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        async function triggerScrape() {
+            const btn = document.getElementById('refresh-btn');
+            const msg = document.getElementById('status-msg');
+
+            btn.disabled = true;
+            btn.textContent = 'Scraping...';
+            msg.textContent = 'Running scraper... this may take a minute.';
+
+            try {
+                const response = await fetch('/api/trigger-scrape');
+                const result = await response.json();
+
+                if (result.status === 'success') {
+                    msg.textContent = 'Scrape successful! Reloading data...';
+                    msg.style.color = '#27ae60';
+                    await fetchData();
+                } else {
+                    msg.textContent = 'Scrape failed: ' + result.message;
+                    msg.style.color = '#c0392b';
+                }
+            } catch (error) {
+                msg.textContent = 'Error triggering scrape.';
+                msg.style.color = '#c0392b';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Refresh Data Now';
+                setTimeout(() => {
+                    if (msg.textContent.includes('successful')) msg.textContent = '';
+                }, 5000);
+            }
+        }
+
+        // Initial load
+        fetchData();
+    </script>
+</body>
+
+</html>
